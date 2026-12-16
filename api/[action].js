@@ -1,5 +1,5 @@
 import { bump, sql, today } from '../lib/db.js';
-import { checkPassword, hashPassword, sameText, sessionCookie, whoIs } from '../lib/auth.js';
+import { checkGoogle, isOwnerEmail, sessionCookie, whoIs } from '../lib/auth.js';
 import { GeminiError, askGemini } from '../lib/gemini.js';
 import { SPARE_QUESTIONS, feedback, nextQuestion, somethingToGoOn } from '../lib/prompts.js';
 
@@ -11,7 +11,6 @@ class Problem extends Error {
 }
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-const FAKE_HASH = `${'0'.repeat(32)}:${'0'.repeat(64)}`;
 
 const text = (value, max) => String(value ?? '').trim().slice(0, max);
 
@@ -56,7 +55,7 @@ const showAnswer = (a) =>
     grade: a.grade,
   };
 
-const showPerson = (p) => p && { id: p.id, name: p.name, isOwner: p.is_owner };
+const showPerson = (p) => p && { id: p.id, name: p.name, isOwner: !!(p.is_owner || isOwnerEmail(p.email)) };
 
 async function currentQuestion() {
   const [q] = await sql(
@@ -97,7 +96,14 @@ const get = {
     const [mine] = person && question
       ? await sql('select * from answers where person_id = $1 and question_day = $2', [person.id, question.day])
       : [];
-    return { today: today(), question: showQuestion(question), me: showPerson(person), mine: showAnswer(mine) };
+    return {
+      today: today(),
+      question: showQuestion(question),
+      me: showPerson(person),
+      mine: showAnswer(mine),
+      // Public by design: the browser needs it to show the Google button.
+      googleClientId: process.env.GOOGLE_CLIENT_ID || null,
+    };
   },
 
   async image({ query, res }) {
@@ -173,33 +179,29 @@ const get = {
 };
 
 const post = {
-  async signup({ body, req, res, ip }) {
+  // The browser sends the ID token Google gave it. New people also send the name they picked.
+  async google({ body, req, res, ip }) {
+    const g = await checkGoogle(body.credential ?? '');
+    if (!g) throw new Problem(401, 'Google didn’t confirm who you are. Try signing in again.');
+    const [found] = await sql(
+      'update people set email = $2 where google_sub = $1 returning id, name, email, is_owner',
+      [g.sub, g.email],
+    );
+    if (found) {
+      res.setHeader('set-cookie', sessionCookie(req, found.id));
+      return { me: showPerson(found) };
+    }
+    // First time here: they have to choose the name that shows next to their answers.
+    if (body.name === undefined) return { needName: true, suggestion: text(g.name, 40) };
     const name = text(body.name, 40);
-    const password = String(body.password ?? '');
     if (name.length < 2) throw new Problem(400, 'Pick a name with at least 2 characters.');
-    if (password.length < 8) throw new Problem(400, 'Use at least 8 characters for the password.');
     if ((await bump(`signup:${ip}`)) > 30) throw new Problem(429, 'Too many new accounts from here today. Try again tomorrow.');
     const [person] = await sql(
-      `insert into people (name, password) values ($1, $2)
-       on conflict (lower(name)) do nothing returning id, name, is_owner`,
-      [name, await hashPassword(password)],
+      `insert into people (name, email, google_sub) values ($1, $2, $3)
+       on conflict do nothing returning id, name, email, is_owner`,
+      [name, g.email, g.sub],
     );
-    if (!person) throw new Problem(409, 'That name is taken. Sign in, or pick another.');
-    res.setHeader('set-cookie', sessionCookie(req, person.id));
-    return { me: showPerson(person) };
-  },
-
-  async signin({ body, req, res, ip }) {
-    const name = text(body.name, 40);
-    const key = `signin:${ip}:${name.toLowerCase()}`;
-    const [tries] = await sql('select n from counts where day = $1 and key = $2', [today(), key]);
-    if (tries?.n >= 15) throw new Problem(429, 'Too many tries for today. Try again tomorrow.');
-    const [person] = await sql('select * from people where lower(name) = lower($1)', [name]);
-    const right = await checkPassword(String(body.password ?? ''), person?.password || FAKE_HASH);
-    if (!person || !right) {
-      await bump(key);
-      throw new Problem(401, 'That name and password don’t match.');
-    }
+    if (!person) throw new Problem(409, 'That name is taken. Pick another.');
     res.setHeader('set-cookie', sessionCookie(req, person.id));
     return { me: showPerson(person) };
   },
@@ -207,16 +209,6 @@ const post = {
   async signout({ req, res }) {
     res.setHeader('set-cookie', sessionCookie(req, null));
     return {};
-  },
-
-  async claim(ctx) {
-    needPerson(ctx);
-    if ((await bump(`claim:${ctx.person.id}`)) > 10) throw new Problem(429, 'Too many tries. Try again tomorrow.');
-    if (!process.env.OWNER_CODE || !sameText(ctx.body.code ?? '', process.env.OWNER_CODE)) {
-      throw new Problem(403, 'That isn’t the owner code.');
-    }
-    await sql('update people set is_owner = true where id = $1', [ctx.person.id]);
-    return { me: { ...showPerson(ctx.person), isOwner: true } };
   },
 
   async next(ctx) {
