@@ -109,7 +109,7 @@ const get = {
   // Public. Just what a home-screen widget (e.g. Scriptable) shows, with full URLs it can load.
   async widget() {
     const q = await currentQuestion();
-    const site = (process.env.SITE_URL || 'https://what-would-you-do-prithikads-projects.vercel.app').replace(/\/+$/, '');
+    const site = (process.env.SITE_URL || 'https://what-would-you-do-ten.vercel.app').replace(/\/+$/, '');
     if (!q) return { today: today(), question: null };
     return {
       today: today(),
