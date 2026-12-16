@@ -106,6 +106,23 @@ const get = {
     };
   },
 
+  // Public. Just what a home-screen widget (e.g. Scriptable) shows, with full URLs it can load.
+  async widget() {
+    const q = await currentQuestion();
+    const site = (process.env.SITE_URL || 'https://what-would-you-do-prithikads-projects.vercel.app').replace(/\/+$/, '');
+    if (!q) return { today: today(), question: null };
+    return {
+      today: today(),
+      day: q.day,
+      field: q.field,
+      headline: q.headline,
+      prompt: q.prompt,
+      image: q.has_image ? `${site}/api/image?day=${q.day}&v=${q.version}` : `${site}/sample.jpg`,
+      imageAlt: q.image_alt,
+      url: `${site}/`,
+    };
+  },
+
   async image({ query, res }) {
     const [row] = await sql('select image, image_type from questions where day = $1', [day(query.get('day'))]);
     if (!row?.image) throw new Problem(404, 'No image for that day.');
