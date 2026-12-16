@@ -182,6 +182,23 @@ dialog::backdrop { background: rgb(255 255 255 / .8); }
 dialog h2 { font-size: 26px; line-height: 32px; }
 dialog label { display: block; margin-top: 16px; }
 dialog .row { margin-top: 20px; }
+dialog .google { margin-top: 20px; min-height: 44px; }
+
+/* About (signed out), footer and the privacy page */
+.about { text-align: center; padding: 20px 0 6px; }
+.about p + p { margin-top: 8px; }
+.about + .date { padding-top: 10px; }
+footer { max-width: var(--col); margin: 0 auto; padding: 0 20px 48px; box-sizing: content-box; text-align: center; }
+.policy { padding-bottom: 80px; }
+.policy h1 { padding-top: 20px; }
+.policy h1 + .quiet { margin: 6px 0 26px; }
+.policy h2 { font-size: 24px; line-height: 30px; margin: 40px 0 10px; }
+.policy p + p, .policy p + ul, .policy ul + p { margin-top: 14px; }
+.policy ul { padding-left: 1.2em; }
+.policy li + li { margin-top: 8px; }
+.policy strong { font-weight: 600; }
+.policy code { font-size: 16px; }
+.policy .back { margin-top: 48px; }
 
 @media (min-width: 1040px) {
   header { position: fixed; inset: 0 0 auto; z-index: 6; pointer-events: none; }

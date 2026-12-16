@@ -2,6 +2,8 @@
   // ---------- small helpers ----------
   const $ = (s, el = document) => el.querySelector(s);
   const main = $('#main');
+  // The short description in index.html, shown above the question to anyone signed out.
+  const about = $('#about');
 
   // h('p', {class: 'quiet'}, 'text', child). Strings always become text, never HTML.
   const h = (tag, props = {}, ...kids) => {
@@ -94,44 +96,71 @@
     );
   }
 
-  // ---------- signing in ----------
+  // ---------- signing in (Google) ----------
+  let googleClientId = null;
+  let googleReady = null;
+  let onGoogle = () => {};
+  // Loads Google's sign-in script once, the first time someone needs it.
+  const loadGoogle = () => {
+    if (!googleClientId) return Promise.reject(new ApiError('Google sign-in isn’t set up yet.'));
+    return googleReady ??= new Promise((ok, fail) => document.head.append(h('script', {
+      src: 'https://accounts.google.com/gsi/client', async: true,
+      onload: () => {
+        google.accounts.id.initialize({ client_id: googleClientId, callback: (r) => onGoogle(r.credential) });
+        ok();
+      },
+      onerror: () => { googleReady = null; fail(new ApiError('Google sign-in didn’t load. Check your connection and try again.')); },
+    })));
+  };
+
   function signIn() {
     if (me) return Promise.resolve(true);
     const dialog = $('#dialog');
     return new Promise((done) => {
-      let creating = true;
-      const draw = () => {
-        const name = h('input', { name: 'name', required: true, maxLength: 40, autocomplete: 'username' });
-        const password = h('input', {
-          name: 'password', type: 'password', required: true, minLength: creating ? 8 : 1,
-          autocomplete: creating ? 'new-password' : 'current-password',
-        });
-        const ok = h('button', { class: 'solid' }, creating ? 'Create account' : 'Sign in');
-        dialog.replaceChildren(
-          h('form', {
-            'data-errors': true,
-            onsubmit: async (e) => {
-              e.preventDefault();
-              await press(ok, async () => {
-                ({ me } = await post(creating ? 'signup' : 'signin', { name: name.value, password: password.value }));
-                drawNav();
-                dialog.close();
-              });
-            },
-          },
-            h('h2', {}, creating ? 'Save your answers' : 'Welcome back'),
-            h('p', { class: 'quiet' }, creating ? 'Pick a name and a password. The name shows next to your answer. There’s no email, so a lost password can’t be reset.' : 'Sign in to pick up where you left off.'),
-            h('label', {}, 'Name', name),
-            h('label', {}, 'Password', password),
-            h('div', { class: 'row' }, ok,
-              h('button', { type: 'button', onclick: () => { creating = !creating; draw(); } }, creating ? 'I have an account' : 'I’m new here')),
-          ),
-        );
-        name.focus();
+      const finish = (person) => { me = person; about.remove(); drawNav(); dialog.close(); };
+      const oops = (box, err) => {
+        $(':scope > .error', box)?.remove();
+        box.append(h('p', { class: 'error', role: 'alert' }, err instanceof ApiError ? err.message : 'That didn’t work. Try again.'));
       };
+
+      // Step 2, first time only: they must pick the name that shows next to their answers.
+      const askName = (credential, suggestion) => {
+        const name = h('input', { name: 'name', required: true, minLength: 2, maxLength: 40, value: suggestion || '', autocomplete: 'nickname' });
+        const ok = h('button', { class: 'solid' }, 'Create account');
+        dialog.replaceChildren(h('form', {
+          'data-errors': true,
+          onsubmit: (e) => {
+            e.preventDefault();
+            press(ok, async () => finish((await post('google', { credential, name: name.value })).me));
+          },
+        },
+          h('h2', {}, 'One more thing'),
+          h('p', { class: 'quiet' }, 'Pick a name. It shows next to your answers. Your email stays private.'),
+          h('label', {}, 'Name', name),
+          h('div', { class: 'row' }, ok)));
+        name.focus();
+        name.select();
+      };
+
+      // Step 1: the Google button.
+      const spot = h('div', { class: 'google' });
+      const box = h('div', { 'data-errors': true },
+        h('h2', {}, 'Save your answers'),
+        h('p', { class: 'quiet' }, 'Sign in with Google to keep your answers and history.'),
+        spot);
+      dialog.replaceChildren(box);
+      onGoogle = async (credential) => {
+        try {
+          const out = await post('google', { credential });
+          if (out.needName) askName(credential, out.suggestion); else finish(out.me);
+        } catch (err) { oops(box, err); }
+      };
+      loadGoogle().then(
+        () => google.accounts.id.renderButton(spot, { theme: 'outline', size: 'large', shape: 'rectangular', text: 'continue_with', width: 280 }),
+        (err) => oops(box, err));
+
       dialog.onclose = () => done(!!me);
       dialog.showModal();
-      draw();
     });
   }
 
@@ -572,7 +601,7 @@
   // ---------- pages ----------
   const load = async () => {
     const data = await get('today');
-    ({ today, question, me, mine } = data);
+    ({ today, question, me, mine, googleClientId } = data);
     drawNav();
   };
 
@@ -580,12 +609,13 @@
     await load();
     const past = day && day !== today;
     if (past) ({ question, mine } = await get('day', { day }));
-    if (!question) return main.replaceChildren(h('p', { class: 'date' }, past ? 'There’s no question saved for that day.' : 'No question yet. Check back soon.'));
+    if (!question) return main.replaceChildren(...(me ? [] : [about]), h('p', { class: 'date' }, past ? 'There’s no question saved for that day.' : 'No question yet. Check back soon.'));
     draft = keep.get(draftKey(), null) || { mode: null, work: { one: [], guided: [], own: [] } };
     notes = keep.get(notesKey(), []);
     const said = question.prompt.match(/^(.*)\b(you)\b(.*)$/is);
     const prompt = h('h2', { class: 'prompt' }, h('span', {}, said ? [said[1], h('em', {}, said[2]), said[3]] : question.prompt));
     main.replaceChildren(
+      ...(me ? [] : [about]),
       h('p', { class: 'date' }, question.field && star(), question.field || '', past && `${question.field ? ' · ' : ''}${longDate(question.day)}`),
       h('h1', {}, question.headline),
       prompt,
@@ -641,7 +671,7 @@
     }
     const { answers, today: now } = await get('past');
     main.replaceChildren(h('div', { class: 'past' },
-      h('h1', {}, 'History', star()),
+      h('h1', {}, `Hey ${me.name}, here’s what you did`, star()),
       !answers.length && h('p', { class: 'quiet', style: 'margin-top:8px' }, 'Nothing here yet. Your first answer will fill today’s square.'),
       drawGrid(answers, now),
       h('div', { class: 'entries' }, answers.map((a) => h('a', { class: 'entry', href: `#day/${a.day}` },
@@ -673,17 +703,13 @@
     }
   }
 
-  // Only the owner gets past this. Everyone else is asked to sign in or for the owner code.
+  // Only the owner (the Google account in OWNER_EMAIL) gets past this.
   async function ownerOnly() {
     await load();
     if (!me) { if (!(await signIn())) { location.hash = 'today'; return false; } }
     if (!me.isOwner) {
-      const code = h('input', { type: 'password', autocomplete: 'off' });
-      const button = h('button', { class: 'solid' }, 'Become the owner');
-      main.replaceChildren(h('form', { class: 'past', 'data-errors': true, onsubmit: (e) => {
-        e.preventDefault();
-        press(button, async () => { ({ me } = await post('claim', { code: code.value })); route(); });
-      } }, h('h1', {}, 'Edit the question'), h('label', {}, h('p', { style: 'margin:14px 0 8px' }, 'Enter the owner code to edit this site.'), code), h('div', { class: 'row', style: 'margin-top:18px' }, button)));
+      main.replaceChildren(h('div', { class: 'past' }, h('h1', {}, 'Edit the question'),
+        h('p', { style: 'margin:14px 0 8px' }, `Only the site owner can edit questions. You’re signed in as ${me.name}.`)));
       return false;
     }
     return true;

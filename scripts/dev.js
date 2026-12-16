@@ -19,7 +19,8 @@ createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (path.startsWith('/api/')) return handler(req, res);
   try {
-    const file = join(root, normalize(path === '/' ? '/index.html' : path));
+    // Like Vercel, /privacy serves privacy/index.html.
+    const file = join(root, normalize(path.endsWith('/') ? `${path}index.html` : extname(path) ? path : `${path}/index.html`));
     const data = await readFile(file);
     res.setHeader('content-type', TYPES[extname(file)] || 'application/octet-stream');
     res.end(data);
