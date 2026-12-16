@@ -1,0 +1,24 @@
+/* The page asks for "Alexandria Guyot" first, then falls back to Newsreader.
+   When you have the licensed web font, put the .woff2 in /fonts and uncomment this:
+
+@font-face {
+  font-family: "Alexandria Guyot";
+  src: url("fonts/alexandria-guyot.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+*/
+@font-face {
+  font-family: "Newsreader";
+  src: url("fonts/newsreader-latin-opsz-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("fonts/newsreader-latin-opsz-italic.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: italic;
+  font-display: swap;
+}
