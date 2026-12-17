@@ -1,7 +1,11 @@
-import { bump, sql, today } from '../lib/db.js';
-import { checkGoogle, isOwnerEmail, sessionCookie, whoIs } from '../lib/auth.js';
-import { GeminiError, askGemini } from '../lib/gemini.js';
-import { SPARE_QUESTIONS, feedback, nextQuestion, somethingToGoOn } from '../lib/prompts.js';
+import { bump, sql, today } from '../../lib/db.js';
+import { checkGoogle, sessionCookie, whoIs } from '../../lib/auth.js';
+import { FIELDS, currentQuestion, isDay, pastAnswers, questionList, questionOn, myAnswer, outQuestion, showAnswer, showPerson, showQuestion } from '../../lib/questions.js';
+import { GeminiError, askGemini } from '../../lib/gemini.js';
+import { SPARE_QUESTIONS, feedback, nextQuestion, somethingToGoOn } from '../../lib/prompts.js';
+
+// Pictures arrive inside the JSON, so allow more than Next's usual 1 MB. Vercel itself stops at 4.5 MB.
+export const config = { api: { bodyParser: { sizeLimit: '4.4mb' } } };
 
 class Problem extends Error {
   constructor(status, message) {
@@ -15,8 +19,7 @@ const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const text = (value, max) => String(value ?? '').trim().slice(0, max);
 
 function day(value) {
-  const ok = /^\d{4}-\d{2}-\d{2}$/.test(value || '') && !Number.isNaN(Date.parse(value));
-  if (!ok) throw new Problem(400, 'That date isn’t valid.');
+  if (!isDay(value)) throw new Problem(400, 'That date isn’t valid.');
   return value;
 }
 
@@ -31,43 +34,9 @@ function cleanSteps(steps) {
   }));
 }
 
-const FIELDS = `day, field, headline, prompt, essay, image_alt, image is not null as has_image,
-  (extract(epoch from updated_at) * 1000)::bigint as version`;
-
-const showQuestion = (q) =>
-  q && {
-    day: q.day,
-    field: q.field,
-    headline: q.headline,
-    prompt: q.prompt,
-    essay: q.essay,
-    imageAlt: q.image_alt,
-    image: q.has_image ? `/api/image?day=${q.day}&v=${q.version}` : 'sample.jpg',
-  };
-
-const showAnswer = (a) =>
-  a && {
-    id: a.id,
-    day: a.question_day,
-    answeredOn: a.answered_on,
-    mode: a.mode,
-    steps: a.steps,
-    grade: a.grade,
-  };
-
-const showPerson = (p) => p && { id: p.id, name: p.name, isOwner: !!(p.is_owner || isOwnerEmail(p.email)) };
-
-async function currentQuestion() {
-  const [q] = await sql(
-    `select ${FIELDS} from questions where day <= $1 order by day desc limit 1`,
-    [today()],
-  );
-  return q;
-}
-
 // People can only work on questions that are already out.
 async function openQuestion(value) {
-  const [q] = await sql(`select ${FIELDS} from questions where day = $1 and day <= $2`, [day(value), today()]);
+  const q = await outQuestion(day(value));
   if (!q) throw new Problem(404, 'That question isn’t there any more. Reload the page.');
   return q;
 }
@@ -93,9 +62,7 @@ const get = {
   // Public. A home-screen widget can read this too.
   async today({ person }) {
     const question = await currentQuestion();
-    const [mine] = person && question
-      ? await sql('select * from answers where person_id = $1 and question_day = $2', [person.id, question.day])
-      : [];
+    const mine = await myAnswer(person, question);
     return {
       today: today(),
       question: showQuestion(question),
@@ -135,15 +102,7 @@ const get = {
 
   async past(ctx) {
     needPerson(ctx);
-    const rows = await sql(
-      `select a.*, q.headline, q.prompt from answers a join questions q on q.day = a.question_day
-       where a.person_id = $1 order by a.created_at desc`,
-      [ctx.person.id],
-    );
-    return {
-      today: today(),
-      answers: rows.map((r) => ({ ...showAnswer(r), headline: r.headline, prompt: r.prompt })),
-    };
+    return { today: today(), answers: await pastAnswers(ctx.person) };
   },
 
   async others(ctx) {
@@ -175,22 +134,19 @@ const get = {
 
   async question(ctx) {
     needOwner(ctx);
-    const [q] = await sql(`select ${FIELDS} from questions where day = $1`, [day(ctx.query.get('day'))]);
-    return { question: showQuestion(q) || null };
+    return { question: showQuestion(await questionOn(day(ctx.query.get('day')))) || null };
   },
 
   // Every question, newest first, for the owner's list.
   async questions(ctx) {
     needOwner(ctx);
-    return { questions: await sql('select day, headline from questions order by day desc') };
+    return { questions: await questionList() };
   },
 
   // One earlier day's page, with this person's answer to it.
   async day({ query, person }) {
-    const [q] = await sql(`select ${FIELDS} from questions where day = $1 and day <= $2`, [day(query.get('day')), today()]);
-    const [mine] = person && q
-      ? await sql('select * from answers where person_id = $1 and question_day = $2', [person.id, q.day])
-      : [];
+    const q = await outQuestion(day(query.get('day')));
+    const mine = await myAnswer(person, q);
     return { question: showQuestion(q) || null, mine: showAnswer(mine) || null };
   },
 };
