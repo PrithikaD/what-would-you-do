@@ -2,8 +2,6 @@
   // ---------- small helpers ----------
   const $ = (s, el = document) => el.querySelector(s);
   const main = $('#main');
-  // The short description in index.html, shown above the question to anyone signed out.
-  const about = $('#about');
 
   // h('p', {class: 'quiet'}, 'text', child). Strings always become text, never HTML.
   const h = (tag, props = {}, ...kids) => {
@@ -117,7 +115,7 @@
     if (me) return Promise.resolve(true);
     const dialog = $('#dialog');
     return new Promise((done) => {
-      const finish = (person) => { me = person; about.remove(); drawNav(); dialog.close(); };
+      const finish = (person) => { me = person; drawNav(); dialog.close(); };
       const oops = (box, err) => {
         $(':scope > .error', box)?.remove();
         box.append(h('p', { class: 'error', role: 'alert' }, err instanceof ApiError ? err.message : 'That didn’t work. Try again.'));
@@ -609,13 +607,12 @@
     await load();
     const past = day && day !== today;
     if (past) ({ question, mine } = await get('day', { day }));
-    if (!question) return main.replaceChildren(...(me ? [] : [about]), h('p', { class: 'date' }, past ? 'There’s no question saved for that day.' : 'No question yet. Check back soon.'));
+    if (!question) return main.replaceChildren(h('p', { class: 'date' }, past ? 'There’s no question saved for that day.' : 'No question yet. Check back soon.'));
     draft = keep.get(draftKey(), null) || { mode: null, work: { one: [], guided: [], own: [] } };
     notes = keep.get(notesKey(), []);
     const said = question.prompt.match(/^(.*)\b(you)\b(.*)$/is);
     const prompt = h('h2', { class: 'prompt' }, h('span', {}, said ? [said[1], h('em', {}, said[2]), said[3]] : question.prompt));
     main.replaceChildren(
-      ...(me ? [] : [about]),
       h('p', { class: 'date' }, question.field && star(), question.field || '', past && `${question.field ? ' · ' : ''}${longDate(question.day)}`),
       h('h1', {}, question.headline),
       prompt,
@@ -703,7 +700,7 @@
     }
   }
 
-  // Only the owner (the Google account in OWNER_EMAIL) gets past this.
+  // Only the owner (a Google account listed in lib/auth.js) gets past this.
   async function ownerOnly() {
     await load();
     if (!me) { if (!(await signIn())) { location.hash = 'today'; return false; } }
